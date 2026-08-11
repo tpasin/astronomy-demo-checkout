@@ -656,11 +656,7 @@ func cartIDs(c []*pb.CartItem) []string {
 
 // get total # of items in cart
 func cartSize(c []*pb.CartItem) int {
-	cartSize := 0
-	for _, item := range c {
-		cartSize += int(item.GetQuantity())
-	}
-	return cartSize
+	return len(c)
 }
 
 func renderMoney(money pb.Money) string {
