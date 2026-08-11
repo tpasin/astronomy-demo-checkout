@@ -18,13 +18,14 @@ ARG TARGETARCH
 WORKDIR /src
 
 # restore dependencies
-COPY go.mod go.sum ./
-RUN go mod download
+RUN apk add --no-cache git
+COPY go.mod go.sum* ./
+RUN go mod download || (go mod tidy && go mod download)
 COPY . .
 
 # Skaffold passes in debug-oriented compiler flags
 ARG SKAFFOLD_GO_GCFLAGS
-RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags="-s -w" -gcflags="${SKAFFOLD_GO_GCFLAGS}" -o /go/bin/shippingservice .
+RUN go mod tidy && GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags="-s -w" -gcflags="${SKAFFOLD_GO_GCFLAGS}" -o /go/bin/shippingservice .
 
 FROM gcr.io/distroless/static
 

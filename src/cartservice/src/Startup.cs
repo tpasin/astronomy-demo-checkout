@@ -37,7 +37,16 @@ namespace cartservice
                 {
                     options.Configuration = redisAddress;
                 });
-                services.AddSingleton<ICartStore, RedisCartStore>();
+                
+                // Add PostgreSQL backup service
+                services.AddSingleton<PostgreSQLCartBackup>();
+                services.AddSingleton<ICartStore>(sp => 
+                {
+                    var cache = sp.GetRequiredService<IDistributedCache>();
+                    var logger = sp.GetRequiredService<ILogger<RedisCartStore>>();
+                    var postgresBackup = sp.GetService<PostgreSQLCartBackup>();
+                    return new RedisCartStore(cache, logger, postgresBackup);
+                });
             }
             else if (!string.IsNullOrEmpty(spannerProjectId) || !string.IsNullOrEmpty(spannerConnectionString))
             {

@@ -17,6 +17,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Grpc.Core;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Logging;
 using Google.Protobuf;
 
 namespace cartservice.cartstore
@@ -24,10 +25,14 @@ namespace cartservice.cartstore
     public class RedisCartStore : ICartStore
     {
         private readonly IDistributedCache _cache;
+        private readonly PostgreSQLCartBackup _postgresBackup;
+        private readonly ILogger<RedisCartStore> _logger;
 
-        public RedisCartStore(IDistributedCache cache)
+        public RedisCartStore(IDistributedCache cache, ILogger<RedisCartStore> logger, PostgreSQLCartBackup postgresBackup = null)
         {
             _cache = cache;
+            _logger = logger;
+            _postgresBackup = postgresBackup;
         }
 
         public async Task AddItemAsync(string userId, string productId, int quantity)
@@ -58,6 +63,12 @@ namespace cartservice.cartstore
                     }
                 }
                 await _cache.SetAsync(userId, cart.ToByteArray());
+                
+                // Backup to PostgreSQL (non-blocking)
+                if (_postgresBackup != null)
+                {
+                    _ = Task.Run(async () => await _postgresBackup.BackupCartAsync(userId, cart));
+                }
             }
             catch (Exception ex)
             {
@@ -73,6 +84,12 @@ namespace cartservice.cartstore
             {
                 var cart = new Hipstershop.Cart();
                 await _cache.SetAsync(userId, cart.ToByteArray());
+                
+                // Remove backup from PostgreSQL (non-blocking)
+                if (_postgresBackup != null)
+                {
+                    _ = Task.Run(async () => await _postgresBackup.RemoveCartBackupAsync(userId));
+                }
             }
             catch (Exception ex)
             {

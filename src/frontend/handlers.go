@@ -31,6 +31,8 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	pb "github.com/GoogleCloudPlatform/microservices-demo/src/frontend/genproto"
 	"github.com/GoogleCloudPlatform/microservices-demo/src/frontend/money"
@@ -174,6 +176,20 @@ func (fe *frontendServer) productHandler(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Add OpenTelemetry custom attributes
+	span := trace.SpanFromContext(r.Context())
+	if span.IsRecording() {
+		userID := sessionID(r)
+		priceValue := fmt.Sprintf("%s%d.%02d", price.GetCurrencyCode(), price.GetUnits(), price.GetNanos()/10000000)
+		span.SetAttributes(
+			attribute.String("user.id", userID),
+			attribute.String("product.id", id),
+			attribute.String("product.name", p.GetName()),
+			attribute.String("product.price", priceValue),
+			attribute.String("product.currency", price.GetCurrencyCode()),
+		)
+	}
+
 	// ignores the error retrieving recommendations since it is not critical
 	recommendations, err := fe.getRecommendations(r.Context(), sessionID(r), []string{id})
 	if err != nil {
@@ -226,6 +242,29 @@ func (fe *frontendServer) addToCartHandler(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		renderHTTPError(log, r, w, errors.Wrap(err, "could not retrieve product"), http.StatusInternalServerError)
 		return
+	}
+
+	// Get price for the product
+	price, err := fe.convertCurrency(r.Context(), p.GetPriceUsd(), currentCurrency(r))
+	if err != nil {
+		// Log error but continue
+		log.WithField("error", err).Warn("failed to convert currency for OTEL attributes")
+		price = p.GetPriceUsd()
+	}
+
+	// Add OpenTelemetry custom attributes
+	span := trace.SpanFromContext(r.Context())
+	if span.IsRecording() {
+		userID := sessionID(r)
+		priceValue := fmt.Sprintf("%s%d.%02d", price.GetCurrencyCode(), price.GetUnits(), price.GetNanos()/10000000)
+		span.SetAttributes(
+			attribute.String("user.id", userID),
+			attribute.String("product.id", payload.ProductID),
+			attribute.String("product.name", p.GetName()),
+			attribute.String("product.price", priceValue),
+			attribute.String("product.currency", price.GetCurrencyCode()),
+			attribute.Int("product.quantity", int(quantity)),
+		)
 	}
 
 	if err := fe.insertCart(r.Context(), sessionID(r), p.GetId(), int32(payload.Quantity)); err != nil {
@@ -373,6 +412,26 @@ func (fe *frontendServer) placeOrderHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	log.WithField("order", order.GetOrder().GetOrderId()).Info("order placed")
+
+	// Add OpenTelemetry custom attributes for order placement
+	span := trace.SpanFromContext(r.Context())
+	if span.IsRecording() {
+		userID := sessionID(r)
+		span.SetAttributes(
+			attribute.String("user.id", userID),
+			attribute.String("user.email", payload.Email),
+			attribute.String("order.id", order.GetOrder().GetOrderId()),
+		)
+		// Add attributes for each product in the order
+		for i, item := range order.GetOrder().GetItems() {
+			priceValue := fmt.Sprintf("%s%d.%02d", item.GetCost().GetCurrencyCode(), item.GetCost().GetUnits(), item.GetCost().GetNanos()/10000000)
+			span.SetAttributes(
+				attribute.String(fmt.Sprintf("order.item.%d.product.id", i), item.GetItem().GetProductId()),
+				attribute.String(fmt.Sprintf("order.item.%d.product.price", i), priceValue),
+				attribute.Int(fmt.Sprintf("order.item.%d.product.quantity", i), int(item.GetItem().GetQuantity())),
+			)
+		}
+	}
 
 	order.GetOrder().GetItems()
 	recommendations, _ := fe.getRecommendations(r.Context(), sessionID(r), nil)
@@ -561,6 +620,7 @@ func injectCommonTemplateData(r *http.Request, payload map[string]interface{}) m
 		"frontendMessage":   frontendMessage,
 		"currentYear":       time.Now().Year(),
 		"baseUrl":           baseUrl,
+		"coralogix_rum_key": os.Getenv("CORALOGIX_RUM_PUBLIC_KEY"), // RUM API key from environment
 	}
 
 	for k, v := range payload {

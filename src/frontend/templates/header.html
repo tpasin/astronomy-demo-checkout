@@ -22,6 +22,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, shrink-to-fit=no">
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com https://cdn.rum-ingress-coralogix.com https://*.rum-ingress-coralogix.com; connect-src 'self' https://ingress.us2.rum-ingress-coralogix.com https://*.rum-ingress-coralogix.com wss://*.rum-ingress-coralogix.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; child-src 'self' blob:; style-src 'self' 'unsafe-inline' https://stackpath.bootstrapcdn.com https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; default-src 'self';">
     <title>
         {{ if $.is_cymbal_brand }}
         Cymbal Shops
@@ -44,6 +45,35 @@
     {{ else }}
     <link rel='shortcut icon' type='image/x-icon' href='{{ $.baseUrl }}/static/favicon.ico' />
     {{ end }}
+    <!-- Coralogix RUM Browser SDK -->
+    <script type="module">
+        // Set Coralogix configuration
+        window.CORALOGIX_CONFIG = {
+            public_key: '{{ if $.coralogix_rum_key }}{{ $.coralogix_rum_key }}{{ else }}cxtp_xn2wC8MCxhlvzyZp1l0IXGMc5gzr9U{{ end }}',
+            application: 'boutique',
+            version: '1.0.0',
+            coralogixDomain: 'US2',
+            stringifyCustomLogData: true,
+            user_context: {
+                {{ if $.session_id }}
+                user_id: '{{ $.session_id }}',
+                {{ end }}
+            },
+            labels: {
+                environment: 'kind-hagia',
+                service: 'frontend'
+            },
+            sessionRecordingConfig: {
+                enable: true,
+                autoStartSessionRecording: true,
+                sessionRecordingSampleRate: 100,
+                recordConsoleEvents: true,
+                maxMutations: 5000,
+                recordAfter: 'load'
+            }
+        };
+    </script>
+    <script type="module" src="{{ $.baseUrl }}/static/js/coralogix-init.js"></script>
 </head>
 
 <body>
