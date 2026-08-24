@@ -53,6 +53,26 @@ class ExpiredCreditCard extends CreditCardError {
 }
 
 /**
+ * Normalizes a Money amount field to a non-negative integer.
+ *
+ * The proto loader is configured with `longs: String`, so the int64
+ * `Money.units` arrives as a string while the int32 `Money.nanos` arrives as a
+ * number. Anything else (NaN, Infinity, negative, non-numeric) yields NaN.
+ *
+ * @param {*} value
+ * @return {number} the parsed value, or NaN if it is not a valid amount field.
+ */
+function parseAmountField (value) {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 0 ? value : NaN;
+  }
+  if (typeof value === 'string' && /^[0-9]+$/.test(value)) {
+    return Number(value);
+  }
+  return NaN;
+}
+
+/**
  * Verifies the credit card number and (pretend) charges the card.
  *
  * @param {*} request
@@ -60,6 +80,13 @@ class ExpiredCreditCard extends CreditCardError {
  */
 module.exports = function charge (request) {
   const { amount, credit_card: creditCard } = request;
+
+  // Validate amount fields to prevent NaN/bigint errors downstream.
+  if (!amount || Number.isNaN(parseAmountField(amount.units)) ||
+      Number.isNaN(parseAmountField(amount.nanos))) {
+    throw new CreditCardError('Invalid payment amount: units and nanos must be valid non-negative integers');
+  }
+
   const cardNumber = creditCard.credit_card_number;
   const cardInfo = cardValidator(cardNumber);
   const {

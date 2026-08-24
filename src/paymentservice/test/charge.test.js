@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+const { describe, it } = require('node:test');
 const assert = require('assert');
 const charge = require('../charge');
 
@@ -29,6 +30,22 @@ describe('Payment charge', () => {
   it('should process a valid charge', () => {
     const result = charge({ amount: validAmount, credit_card: validCard });
     assert.ok(result.transaction_id, 'should return a transaction_id');
+  });
+
+  // The proto loader uses `longs: String`, so int64 units arrive as a string.
+  it('should process a charge whose int64 units arrive as a string', () => {
+    const result = charge({
+      amount: { ...validAmount, units: '100' },
+      credit_card: validCard
+    });
+    assert.ok(result.transaction_id, 'should return a transaction_id');
+  });
+
+  it('should reject a negative int64 units string', () => {
+    assert.throws(
+      () => charge({ amount: { ...validAmount, units: '-100' }, credit_card: validCard }),
+      /Invalid payment amount/
+    );
   });
 
   it('should reject NaN amount units', () => {

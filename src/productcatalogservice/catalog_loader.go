@@ -30,6 +30,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// loadCatalogFn is the indirection used by parseCatalog so tests can substitute
+// a loader that mutates the catalog between calls.
+var loadCatalogFn = loadCatalog
+
 func loadCatalog(catalog *pb.ListProductsResponse) error {
 	catalogMutex.Lock()
 	defer catalogMutex.Unlock()
@@ -137,7 +141,11 @@ func loadCatalogFromAlloyDB(catalog *pb.ListProductsResponse) error {
 	}
 	defer rows.Close()
 
-	catalog.Products = catalog.Products[:0]
+	// Build a fresh slice rather than truncating and reusing the existing backing
+	// array: readers hold a snapshot of the previous slice while a reload runs, so
+	// overwriting it in place hands them mutated entries (spurious NOT_FOUND).
+	// It also keeps a mid-loop failure from publishing a partial catalog.
+	products := make([]*pb.Product, 0, len(catalog.Products))
 	for rows.Next() {
 		product := &pb.Product{}
 		product.PriceUsd = &pb.Money{}
@@ -153,8 +161,9 @@ func loadCatalogFromAlloyDB(catalog *pb.ListProductsResponse) error {
 		categories = strings.ToLower(categories)
 		product.Categories = strings.Split(categories, ",")
 
-		catalog.Products = append(catalog.Products, product)
+		products = append(products, product)
 	}
+	catalog.Products = products
 
 	log.Info("successfully parsed product catalog from AlloyDB")
 	return nil
