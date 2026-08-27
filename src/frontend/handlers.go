@@ -520,8 +520,12 @@ func (fe *frontendServer) chatBotHandler(w http.ResponseWriter, r *http.Request)
 
 	var response LLMResponse
 
-	url := "http://" + fe.shoppingAssistantSvcAddr
-	req, err := http.NewRequest(http.MethodPost, url, r.Body)
+	url, err := serviceBaseURL(fe.shoppingAssistantSvcAddr)
+	if err != nil {
+		renderHTTPError(log, r, w, errors.Wrap(err, "shopping assistant address is not usable"), http.StatusInternalServerError)
+		return
+	}
+	req, err := http.NewRequest(http.MethodPost, url.String(), r.Body)
 	if err != nil {
 		renderHTTPError(log, r, w, errors.Wrap(err, "failed to create request"), http.StatusInternalServerError)
 		return
