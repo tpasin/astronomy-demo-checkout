@@ -208,23 +208,38 @@ func mustMapEnv(target *string, envKey string) {
 	*target = v
 }
 
-func mustConnGRPC(ctx context.Context, conn **grpc.ClientConn, addr string) {
+// grpcClientKeepalive returns the keepalive settings applied to every outbound
+// gRPC connection. Without them a subchannel that dies silently (conntrack
+// timeout, node or pod rotation, LB idle reap) is only discovered by the next
+// RPC, which fails UNAVAILABLE and aborts the order.
+//
+// Time must stay at or above the default server EnforcementPolicy.MinTime (5m
+// in both grpc-go and grpc-java) and PermitWithoutStream must stay false.
+// Default server policies strike pings that arrive sooner than MinTime or that
+// arrive with no active stream, and three strikes earn GOAWAY(too_many_pings),
+// which tears down the connection and produces the very UNAVAILABLE errors
+// these settings exist to prevent. Probing more aggressively requires setting a
+// matching EnforcementPolicy on all six downstream servers first.
+func grpcClientKeepalive() keepalive.ClientParameters {
+	return keepalive.ClientParameters{
+		Time:                5 * time.Minute,
+		Timeout:             20 * time.Second,
+		PermitWithoutStream: false,
+	}
+}
+
+// The context is unused: grpc.NewClient only resolves and validates the target,
+// it never blocks on a connection, so there is no dial to time out.
+func mustConnGRPC(_ context.Context, conn **grpc.ClientConn, addr string) {
 	var err error
-	dialCtx, cancel := context.WithTimeout(ctx, time.Second*3)
-	defer cancel()
 	*conn, err = grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
-		grpc.WithKeepaliveParams(keepalive.ClientParameters{
-			Time:                30 * time.Second,
-			Timeout:             10 * time.Second,
-			PermitWithoutStream: true,
-		}),
+		grpc.WithKeepaliveParams(grpcClientKeepalive()),
 	)
 	if err != nil {
 		panic(errors.Wrapf(err, "grpc: failed to connect %s", addr))
 	}
-	_ = dialCtx
 }
 
 func (cs *checkoutService) Check(ctx context.Context, req *healthpb.HealthCheckRequest) (*healthpb.HealthCheckResponse, error) {
@@ -245,7 +260,10 @@ func (cs *checkoutService) PlaceOrder(ctx context.Context, req *pb.PlaceOrderReq
 
 	prep, err := cs.prepareOrderItemsAndShippingQuoteFromCart(ctx, req.UserId, req.UserCurrency, req.Address)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, err.Error())
+		// status.Error, not Errorf: the wrapped message embeds request-supplied
+		// values (product id, currency code), so using it as a format string
+		// turns any % in them into a bogus verb.
+		return nil, status.Error(codes.Internal, err.Error())
 	}
 
 	total := pb.Money{CurrencyCode: req.UserCurrency,
