@@ -58,12 +58,26 @@ func serviceBaseURL(addr string) (*url.URL, error) {
 	switch u.Scheme {
 	case "http", "https":
 	default:
-		return nil, fmt.Errorf("invalid service address %q: unsupported protocol scheme %q", u.Redacted(), u.Scheme)
+		return nil, fmt.Errorf("invalid service address %q: unsupported protocol scheme %q", redactURL(u), u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, fmt.Errorf("invalid service address %q: no host", u.Redacted())
+		return nil, fmt.Errorf("invalid service address %q: no host", redactURL(u))
 	}
 	return u, nil
+}
+
+// redactURL renders a parsed address with the whole userinfo component replaced.
+//
+// url.URL.Redacted only masks the password, but plenty of schemes carry the
+// secret as the username (a bare token in userinfo), so the username is masked
+// too.
+func redactURL(u *url.URL) string {
+	if u.User == nil {
+		return u.String()
+	}
+	redacted := *u
+	redacted.User = url.User("xxxxx")
+	return redacted.String()
 }
 
 // redactAddr renders an address for an error message with any password removed.
@@ -73,8 +87,11 @@ func serviceBaseURL(addr string) (*url.URL, error) {
 // the browser. An address configured with credentials would otherwise be
 // published to every client that trips the misconfiguration.
 func redactAddr(addr string) string {
-	if u, err := url.Parse(addr); err == nil {
-		return u.Redacted()
+	// The Host check rejects the opaque parse url.Parse produces for a schemeless
+	// "user:pass@host" (Scheme "user", Opaque "pass@host"): that parse succeeds,
+	// so without the check the credentials would be handed straight back.
+	if u, err := url.Parse(addr); err == nil && u.Host != "" {
+		return redactURL(u)
 	}
 	// url.Parse rejected the address, so fall back to a textual strip: drop
 	// everything between the scheme and the last "@" of the authority.
@@ -105,6 +122,14 @@ func serviceURL(addr string, pathSegments ...string) (string, error) {
 		return "", err
 	}
 	for _, segment := range pathSegments {
+		// url.PathEscape leaves "." and ".." alone (both are unreserved), and
+		// JoinPath runs path.Clean over the joined result, so a segment that is
+		// exactly a dot segment climbs out of the configured base path instead of
+		// staying under it. Longer traversals like "../x" are already inert because
+		// their separators get escaped.
+		if segment == "" || segment == "." || segment == ".." {
+			return "", fmt.Errorf("invalid path segment %q", segment)
+		}
 		u = u.JoinPath(url.PathEscape(segment))
 	}
 	return u.String(), nil

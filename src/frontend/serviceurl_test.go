@@ -145,6 +145,56 @@ func TestServiceURLErrorsDoNotLeakCredentials(t *testing.T) {
 	}
 }
 
+// TestRedactAddrMasksWholeUserinfo covers the cases url.URL.Redacted alone does
+// not: it keeps the username, and it hands a schemeless "user:pass@host" back
+// verbatim because that parses as an opaque URL with an empty Host.
+func TestRedactAddrMasksWholeUserinfo(t *testing.T) {
+	const secret = "sup3rs3cr3t"
+	for _, tt := range []struct {
+		name string
+		addr string
+	}{
+		{name: "password in userinfo", addr: "http://admin:" + secret + "@packaging:8080/p"},
+		{name: "token as username", addr: "http://" + secret + "@packaging:8080/p"},
+		{name: "schemeless with credentials", addr: "admin:" + secret + "@packaging:8080"},
+		{name: "unparseable with credentials", addr: "http://admin:" + secret + "@packaging:8080/\x7f\x00"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := redactAddr(tt.addr)
+			if strings.Contains(got, secret) {
+				t.Errorf("redactAddr(%q) = %q, still contains the secret", tt.addr, got)
+			}
+			if !strings.Contains(got, "packaging:8080") {
+				t.Errorf("redactAddr(%q) = %q, dropped the host needed to diagnose the misconfiguration", tt.addr, got)
+			}
+		})
+	}
+}
+
+// TestServiceURLRejectsDotSegments pins the guarantee serviceURL documents: a
+// request-supplied segment stays one element under the configured base path.
+// url.PathEscape leaves "." and ".." intact and JoinPath path.Cleans the result,
+// so these have to be rejected rather than escaped.
+func TestServiceURLRejectsDotSegments(t *testing.T) {
+	const base = "packaging:8080/api/v1"
+	for _, segment := range []string{"", ".", ".."} {
+		t.Run("segment_"+segment, func(t *testing.T) {
+			if got, err := serviceURL(base, segment); err == nil {
+				t.Errorf("serviceURL(%q, %q) = %q, want error", base, segment, got)
+			}
+		})
+	}
+
+	// A traversal that is not a whole dot segment stays escaped and inert.
+	got, err := serviceURL(base, "../..")
+	if err != nil {
+		t.Fatalf("serviceURL returned error: %v", err)
+	}
+	if want := "http://packaging:8080/api/v1/..%2F.."; got != want {
+		t.Errorf("serviceURL(%q, %q) = %q, want %q", base, "../..", got, want)
+	}
+}
+
 // TestServiceURLEscapesRequestSuppliedSegments covers the path segments that
 // reach serviceURL from the request URL. An unescaped segment would let a caller
 // append its own path, query or fragment to the outbound request.
