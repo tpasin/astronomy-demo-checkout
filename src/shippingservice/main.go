@@ -22,10 +22,13 @@ import (
 	"time"
 
 	"cloud.google.com/go/profiler"
+	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
 
@@ -195,14 +198,41 @@ func mustMapEnv(target *string, envKey string) {
 	*target = v
 }
 
-func mustConnGRPC(ctx context.Context, conn **grpc.ClientConn, addr string) {
+// grpcClientKeepalive returns the keepalive settings applied to every outbound
+// gRPC connection. Without them a subchannel that dies silently (conntrack
+// timeout, node or pod rotation, LB idle reap) is only discovered by the next
+// export, which fails UNAVAILABLE and drops telemetry.
+//
+// Time must stay at or above the default server EnforcementPolicy.MinTime (5m
+// in both grpc-go and grpc-java) and PermitWithoutStream must stay false.
+// Default server policies strike pings that arrive sooner than MinTime or that
+// arrive with no active stream, and three strikes earn GOAWAY(too_many_pings),
+// which tears down the connection and produces the very UNAVAILABLE errors
+// these settings exist to prevent. Probing more aggressively requires setting a
+// matching EnforcementPolicy on the collector first.
+func grpcClientKeepalive() keepalive.ClientParameters {
+	return keepalive.ClientParameters{
+		Time:                5 * time.Minute,
+		Timeout:             20 * time.Second,
+		PermitWithoutStream: false,
+	}
+}
+
+// The context is unused: grpc.NewClient only resolves and validates the target,
+// it never blocks on a connection, so there is no dial to time out. The previous
+// implementation used grpc.DialContext with grpc.WithBlock() and a 3s timeout
+// context, which panicked if the collector was not reachable within 3 seconds —
+// crashing the shipping service on startup whenever the collector was slow or
+// restarting, and breaking every checkout that needs a shipping quote.
+func mustConnGRPC(_ context.Context, conn **grpc.ClientConn, addr string) {
 	var err error
-	*conn, err = grpc.DialContext(ctx, addr,
-		grpc.WithInsecure(),
-		grpc.WithBlock(),
+	*conn, err = grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+		grpc.WithKeepaliveParams(grpcClientKeepalive()),
 	)
 	if err != nil {
-		panic(fmt.Sprintf("error connecting to %q: %v", addr, err))
+		panic(errors.Wrapf(err, "grpc: failed to connect %s", addr))
 	}
 }
 
