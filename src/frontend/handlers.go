@@ -520,8 +520,12 @@ func (fe *frontendServer) chatBotHandler(w http.ResponseWriter, r *http.Request)
 
 	var response LLMResponse
 
-	url := "http://" + fe.shoppingAssistantSvcAddr
-	req, err := http.NewRequest(http.MethodPost, url, r.Body)
+	url, err := serviceBaseURL(fe.shoppingAssistantSvcAddr)
+	if err != nil {
+		renderHTTPError(log, r, w, errors.Wrap(err, "shopping assistant address is not usable"), http.StatusInternalServerError)
+		return
+	}
+	req, err := http.NewRequest(http.MethodPost, url.String(), r.Body)
 	if err != nil {
 		renderHTTPError(log, r, w, errors.Wrap(err, "failed to create request"), http.StatusInternalServerError)
 		return
@@ -587,6 +591,9 @@ func (fe *frontendServer) chooseAd(ctx context.Context, ctxKeys []string, log lo
 	ads, err := fe.getAd(ctx, ctxKeys)
 	if err != nil {
 		log.WithField("error", err).Warn("failed to retrieve ads")
+		return nil
+	}
+	if len(ads) == 0 {
 		return nil
 	}
 	return ads[rand.Intn(len(ads))]

@@ -49,8 +49,13 @@ func isPackagingServiceConfigured() bool {
 
 func httpGetPackagingInfo(productId string) (*PackagingInfo, error) {
 	// Make the GET request
-	url := packagingServiceUrl + "/" + productId
-	fmt.Println("Requesting packaging info from URL: ", url)
+	url, err := serviceURL(packagingServiceUrl, productId)
+	if err != nil {
+		return nil, err
+	}
+	// redactAddr, not the raw url: this line reaches the log pipeline, and the
+	// address is operator-supplied and may carry credentials.
+	fmt.Println("Requesting packaging info from URL: ", redactAddr(url))
 	resp, err := http.Get(url)
 	if err != nil {
 		return nil, err

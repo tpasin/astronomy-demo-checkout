@@ -33,6 +33,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 )
 
 const (
@@ -222,13 +223,36 @@ func mustMapEnv(target *string, envKey string) {
 	*target = v
 }
 
-func mustConnGRPC(ctx context.Context, conn **grpc.ClientConn, addr string) {
+// grpcClientKeepalive returns the keepalive settings applied to every outbound
+// gRPC connection. Without them a subchannel that dies silently (conntrack
+// timeout, node or pod rotation, LB idle reap) is only discovered by the next
+// RPC, which fails UNAVAILABLE; the handlers have no retry, so every one of
+// those becomes a 5xx and an ERROR log.
+//
+// Time must stay at or above the default server EnforcementPolicy.MinTime (5m
+// in both grpc-go and grpc-java) and PermitWithoutStream must stay false.
+// Default server policies strike pings that arrive sooner than MinTime or that
+// arrive with no active stream, and three strikes earn GOAWAY(too_many_pings),
+// which tears down the connection and produces the very UNAVAILABLE errors
+// these settings exist to prevent. Probing more aggressively requires setting a
+// matching EnforcementPolicy on all seven downstream servers first.
+func grpcClientKeepalive() keepalive.ClientParameters {
+	return keepalive.ClientParameters{
+		Time:                5 * time.Minute,
+		Timeout:             20 * time.Second,
+		PermitWithoutStream: false,
+	}
+}
+
+// The context is unused: grpc.NewClient only resolves and validates the target,
+// it never blocks on a connection, so there is no dial to time out.
+func mustConnGRPC(_ context.Context, conn **grpc.ClientConn, addr string) {
 	var err error
-	_, cancel := context.WithTimeout(ctx, time.Second*3)
-	defer cancel()
 	*conn, err = grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(otelgrpc.NewClientHandler()))
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+		grpc.WithKeepaliveParams(grpcClientKeepalive()),
+	)
 	if err != nil {
 		panic(errors.Wrapf(err, "grpc: failed to connect %s", addr))
 	}
