@@ -123,5 +123,8 @@ func (fe *frontendServer) getAd(ctx context.Context, ctxKeys []string) ([]*pb.Ad
 	resp, err := pb.NewAdServiceClient(fe.adSvcConn).GetAds(ctx, &pb.AdRequest{
 		ContextKeys: ctxKeys,
 	})
-	return resp.GetAds(), errors.Wrap(err, "failed to get ads")
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get ads")
+	}
+	return resp.GetAds(), nil
 }
